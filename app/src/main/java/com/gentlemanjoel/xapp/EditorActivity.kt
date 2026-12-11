@@ -107,6 +107,7 @@ fun TitleBar(title: String) {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(path: String, onClose: () -> Unit) {
     val ctx = LocalContext.current
