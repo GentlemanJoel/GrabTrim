@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.GrabTrim" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#262B30</item>
+        <item name="android:statusBarColor">#1A1D20</item>
+        <item name="android:navigationBarColor">#1A1D20</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <style name="Theme.GrabTrim.Translucent" parent="Theme.GrabTrim">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>
