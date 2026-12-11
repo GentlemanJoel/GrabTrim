@@ -24,6 +24,7 @@ jobs:
           gradle-version: 8.14.3
 
       - name: Build release APK
+        shell: bash
         run: gradle :app:assembleRelease -PbuildNum=${{ github.run_number }} --no-daemon --stacktrace 2>&1 | tee build.log
 
       - name: Report build errors
