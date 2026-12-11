@@ -62,6 +62,16 @@ class EditorActivity : ComponentActivity() {
         setIntent(intent)
         recreate()
     }
+
+    override fun onResume() {
+        super.onResume()
+        AppState.onResume()
+    }
+
+    override fun onPause() {
+        AppState.onPause()
+        super.onPause()
+    }
 }
 
 private fun buzz(ctx: Context) {

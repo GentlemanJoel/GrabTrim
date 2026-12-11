@@ -5,6 +5,7 @@ plugins {
 }
 
 val buildNum = (project.findProperty("buildNum") as String?)?.toIntOrNull() ?: 1
+val appVersion = (project.findProperty("appVersion") as String?) ?: "1.0.0"
 
 android {
     namespace = "com.gentlemanjoel.xapp"
@@ -15,7 +16,7 @@ android {
         minSdk = 34
         targetSdk = 36
         versionCode = buildNum
-        versionName = "1.0.0-b$buildNum"
+        versionName = "$appVersion-b$buildNum"
         ndk { abiFilters += "arm64-v8a" }
     }
 

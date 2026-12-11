@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -55,6 +56,16 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         startScreen = intent.getStringExtra("screen") ?: "home"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppState.onResume()
+    }
+
+    override fun onPause() {
+        AppState.onPause()
+        super.onPause()
     }
 }
 
@@ -84,9 +95,11 @@ fun HomeScreen(onQueue: () -> Unit, onSettings: () -> Unit) {
     var running by remember { mutableStateOf(CaptureService.running) }
     var queueN by remember { mutableIntStateOf(Queue.load(ctx).size) }
     var clips by remember { mutableStateOf(clipFiles(ctx)) }
+    var status by remember { mutableStateOf(CaptureService.statusLine) }
     LaunchedEffect(Unit) {
         while (true) {
             running = CaptureService.running
+            status = CaptureService.statusLine
             queueN = Queue.load(ctx).size
             clips = clipFiles(ctx)
             delay(700)
@@ -135,10 +148,19 @@ fun HomeScreen(onQueue: () -> Unit, onSettings: () -> Unit) {
             else start()
         }
         Text(
-            if (running) "Buffering. Open any app, play a video, press GRAB."
+            if (running) "Buffering. Open YouTube or any app, play a video, press GRAB."
             else "Starts the floating GRAB button and the 60 second buffer.",
             color = Slate.Muted, fontSize = 13.sp
         )
+        if (running && status.isNotEmpty()) {
+            Text(status, color = Slate.Muted, fontSize = 11.sp)
+        }
+        if (!running) {
+            Text(
+                "Tip: on the share prompt, pick A single app (like YouTube). The GRAB button then stays out of your clips.",
+                color = Slate.Muted, fontSize = 12.sp
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             BigButton("Import video", Modifier.weight(1f)) {
                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -270,5 +292,18 @@ fun SettingsScreen() {
         CycleRow("GIF frame rate", listOf(10, 15, 20), Prefs.gifFps(ctx), { "$it fps" }) { Prefs.setGifFps(ctx, it) }
         ToggleRow("Haptic buzz", Prefs.haptic(ctx)) { Prefs.setHaptic(ctx, it) }
         ToggleRow("Auto-resume video after Hold", Prefs.autoResume(ctx)) { Prefs.setAutoResume(ctx, it) }
+        BigButton("Share debug log", Modifier.fillMaxWidth()) { shareLog(ctx) }
+        Text("Send this log to Claude if grabbing does not work.", color = Slate.Muted, fontSize = 12.sp)
+    }
+}
+
+fun shareLog(ctx: Context) {
+    try {
+        val f = DLog.file(ctx)
+        if (!f.exists()) f.writeText("No log entries yet\n")
+        val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        shareUri(ctx, uri, "text/plain")
+    } catch (e: Exception) {
+        Toast.makeText(ctx, "Could not share the log", Toast.LENGTH_SHORT).show()
     }
 }
