@@ -18,11 +18,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -73,14 +75,16 @@ class MainActivity : ComponentActivity() {
 fun Root(initial: String) {
     var screen by remember(initial) { mutableStateOf(initial) }
     BackHandler(enabled = screen != "home") { screen = "home" }
-    Column(Modifier.fillMaxSize().background(Slate.Bg)) {
-        TitleBar(
-            when (screen) { "queue" -> "GrabTrim  Queue"; "settings" -> "GrabTrim  Settings"; else -> "GrabTrim" }
-        )
-        when (screen) {
-            "queue" -> QueueScreen { screen = "home" }
-            "settings" -> SettingsScreen()
-            else -> HomeScreen(onQueue = { screen = "queue" }, onSettings = { screen = "settings" })
+    Box(Modifier.fillMaxSize().background(Slate.Bg)) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            TitleBar(
+                when (screen) { "queue" -> "GrabTrim  Queue"; "settings" -> "GrabTrim  Settings"; else -> "GrabTrim" }
+            )
+            when (screen) {
+                "queue" -> QueueScreen { screen = "home" }
+                "settings" -> SettingsScreen()
+                else -> HomeScreen(onQueue = { screen = "queue" }, onSettings = { screen = "settings" })
+            }
         }
     }
 }
@@ -137,7 +141,7 @@ fun HomeScreen(onQueue: () -> Unit, onSettings: () -> Unit) {
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         BigButton(
@@ -212,7 +216,7 @@ fun QueueScreen(onBack: () -> Unit) {
     }
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (items.isEmpty()) Text("Queue is empty. Press Hold in the editor to add clips.", color = Slate.Muted)
@@ -280,14 +284,23 @@ fun SettingsScreen() {
     val secs = listOf(5, 15, 30, 60)
     val d = Prefs.dirSeconds(ctx)
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text("Tap a row to change it.", color = Slate.Muted, fontSize = 13.sp)
-        listOf("Slide up", "Slide right", "Slide down", "Slide left").forEachIndexed { i, name ->
-            CycleRow("$name grabs", secs, d[i], { "$it s" }) { Prefs.setDirSeconds(ctx, i, it) }
+        Text("Time buttons, left to right above GRAB", color = Slate.Text, fontSize = 15.sp)
+        listOf("1st", "2nd", "3rd", "4th").forEachIndexed { i, name ->
+            CycleRow("$name button grabs", secs, d[i], { "$it s" }) { Prefs.setDirSeconds(ctx, i, it) }
         }
+        Text("Editor", color = Slate.Text, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+        CycleRow("Handle preview loop", listOf(250, 500, 1000, 2000, 3000), Prefs.loopMs(ctx), { fmtLoop(it.toLong()) }) { Prefs.setLoopMs(ctx, it) }
+        ToggleRow("Play as soon as the editor opens", Prefs.editorAutoPlay(ctx)) { Prefs.setEditorAutoPlay(ctx, it) }
+        Text("Overlay", color = Slate.Text, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
+        CycleRow("Border", listOf(0, 1, 2), Prefs.border(ctx), { listOf("Off", "Thin", "Thick")[it] }) { Prefs.setBorder(ctx, it) }
+        CycleRow("Buffer arc on the dot", listOf(2, 3, 4, 5), Prefs.arcDp(ctx), { "$it dp" }) { Prefs.setArcDp(ctx, it) }
         CycleRow("Shrink to dot after", listOf(0, 3, 5, 10), Prefs.autoShrinkSec(ctx), { if (it == 0) "Off" else "$it s" }) { Prefs.setAutoShrinkSec(ctx, it) }
+        Text("Border and arc changes show the next time the overlay opens.", color = Slate.Muted, fontSize = 12.sp)
+        Text("Export", color = Slate.Text, fontSize = 15.sp, modifier = Modifier.padding(top = 6.dp))
         CycleRow("GIF width", listOf(320, 480, 640), Prefs.gifWidth(ctx), { "$it px" }) { Prefs.setGifWidth(ctx, it) }
         CycleRow("GIF frame rate", listOf(10, 15, 20), Prefs.gifFps(ctx), { "$it fps" }) { Prefs.setGifFps(ctx, it) }
         ToggleRow("Haptic buzz", Prefs.haptic(ctx)) { Prefs.setHaptic(ctx, it) }

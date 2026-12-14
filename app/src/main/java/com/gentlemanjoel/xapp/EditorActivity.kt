@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,6 +82,13 @@ private fun buzz(ctx: Context) {
     ctx.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK))
 }
 
+/** Short label for the preview loop length: 0.5s, 1s, 2s. */
+fun fmtLoop(ms: Long): String {
+    val s = ms / 1000.0
+    return if (s < 1.0) String.format("%.2f", s).trimEnd('0').trimEnd('.') + "s"
+    else String.format("%.0f", s) + "s"
+}
+
 private fun fmt(ms: Long): String {
     val s = ms / 1000.0
     return String.format("%d:%04.1f", (s / 60).toInt(), s % 60)
@@ -91,29 +101,38 @@ fun shareUri(ctx: Context, uri: Uri, mime: String) {
 }
 
 @Composable
-fun BigButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, primary: Boolean = false, onClick: () -> Unit) {
+fun BigButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    height: Int = 56,
+    fontSize: Int = 15,
+    onClick: () -> Unit
+) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.height(60.dp),
+        modifier = modifier.height(height.dp),
         shape = RoundedCornerShape(14.dp),
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = if (primary) Slate.Accent else Slate.Panel,
             contentColor = Slate.Text,
             disabledContainerColor = Slate.Bg2,
             disabledContentColor = Slate.Muted
         )
-    ) { Text(label, fontSize = 15.sp) }
+    ) { Text(label, fontSize = fontSize.sp, maxLines = 1) }
 }
 
 @Composable
 fun TitleBar(title: String) {
     Row(
-        Modifier.fillMaxWidth().background(Slate.Bg2).padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxWidth().background(Slate.Bg2).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(title, color = Slate.Text, fontSize = 20.sp, modifier = Modifier.weight(1f))
-        Text("v" + BuildConfig.VERSION_NAME, color = Slate.Muted, fontSize = 12.sp)
+        Text(title, color = Slate.Text, fontSize = 18.sp, modifier = Modifier.weight(1f))
+        Text("v" + BuildConfig.VERSION_NAME, color = Slate.Muted, fontSize = 11.sp)
     }
 }
 
@@ -132,7 +151,7 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
         ExoPlayer.Builder(ctx).build().apply {
             setMediaItem(MediaItem.fromUri(Uri.fromFile(File(path))))
             prepare()
-            playWhenReady = true
+            playWhenReady = Prefs.editorAutoPlay(ctx)
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
@@ -141,11 +160,37 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
     var busy by remember { mutableStateOf<String?>(null) }
     var lastUri by remember { mutableStateOf<Uri?>(null) }
     var lastMime by remember { mutableStateOf("video/mp4") }
+    // 0 = whole trim, 1 = loop the start handle, 2 = loop the end handle
+    var loopMode by remember { mutableIntStateOf(0) }
+    var playing by remember { mutableStateOf(Prefs.editorAutoPlay(ctx)) }
+    val loopMs = remember { Prefs.loopMs(ctx).toLong() }
+
+    fun loopStart(): Long = when (loopMode) {
+        1 -> range.start.toLong()
+        2 -> (range.endInclusive.toLong() - loopMs).coerceAtLeast(range.start.toLong())
+        else -> range.start.toLong()
+    }
+
+    fun loopEnd(): Long = when (loopMode) {
+        1 -> (range.start.toLong() + loopMs).coerceAtMost(range.endInclusive.toLong())
+        else -> range.endInclusive.toLong()
+    }
 
     LaunchedEffect(player) {
         while (true) {
-            if (player.isPlaying && player.currentPosition >= range.endInclusive) player.seekTo(range.start.toLong())
+            playing = player.isPlaying
+            if (player.isPlaying) {
+                val pos = player.currentPosition
+                if (pos >= loopEnd() || pos < loopStart() - 250) player.seekTo(loopStart())
+            }
             delay(40)
+        }
+    }
+
+    LaunchedEffect(loopMode) {
+        if (loopMode != 0) {
+            player.seekTo(loopStart())
+            player.play()
         }
     }
 
@@ -162,7 +207,8 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
         }.start()
     }
 
-    Column(Modifier.fillMaxSize().background(Slate.Bg)) {
+  Box(Modifier.fillMaxSize().background(Slate.Bg)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TitleBar("GrabTrim")
         Box(Modifier.weight(1f).fillMaxWidth().background(Slate.Bg2)) {
             AndroidView(
@@ -170,7 +216,7 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                 factory = { c -> PlayerView(c).apply { this.player = player; useController = false } }
             )
         }
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
             RangeSlider(
                 value = range,
                 onValueChange = { r ->
@@ -182,19 +228,43 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                     }
                 },
                 valueRange = 0f..durMs.toFloat(),
-                startThumb = { Box(Modifier.width(26.dp).height(56.dp).background(Slate.Accent, RoundedCornerShape(8.dp))) },
-                endThumb = { Box(Modifier.width(26.dp).height(56.dp).background(Slate.Accent, RoundedCornerShape(8.dp))) }
+                startThumb = { Box(Modifier.width(16.dp).height(34.dp).background(Slate.Accent, RoundedCornerShape(6.dp))) },
+                endThumb = { Box(Modifier.width(16.dp).height(34.dp).background(Slate.Accent, RoundedCornerShape(6.dp))) }
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(fmt(range.start.toLong()), color = Slate.Muted)
-                Text("Length " + fmt((range.endInclusive - range.start).toLong()), color = Slate.Text)
-                Text(fmt(range.endInclusive.toLong()), color = Slate.Muted)
+                Text(fmt(range.start.toLong()), color = Slate.Muted, fontSize = 12.sp)
+                Text("Length " + fmt((range.endInclusive - range.start).toLong()), color = Slate.Text, fontSize = 13.sp)
+                Text(fmt(range.endInclusive.toLong()), color = Slate.Muted, fontSize = 12.sp)
             }
         }
-        busy?.let { Text(it, color = Slate.Accent, modifier = Modifier.padding(horizontal = 16.dp)) }
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BigButton("Hold", Modifier.weight(1f), primary = true) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            BigButton(
+                "Start " + fmtLoop(loopMs), Modifier.weight(1f),
+                primary = loopMode == 1, height = 44, fontSize = 13
+            ) { loopMode = if (loopMode == 1) 0 else 1 }
+            BigButton(
+                if (playing) "Pause" else "Play", Modifier.weight(1f), height = 44, fontSize = 13
+            ) {
+                if (player.isPlaying) player.pause() else {
+                    if (player.currentPosition >= loopEnd()) player.seekTo(loopStart())
+                    player.play()
+                }
+            }
+            BigButton(
+                "End " + fmtLoop(loopMs), Modifier.weight(1f),
+                primary = loopMode == 2, height = 44, fontSize = 13
+            ) { loopMode = if (loopMode == 2) 0 else 2 }
+        }
+        busy?.let { Text(it, color = Slate.Accent, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp)) }
+        Column(
+            Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BigButton("Hold", Modifier.weight(1f), primary = true, height = 48) {
                     Queue.add(ctx, item())
                     buzz(ctx)
                     player.pause()
@@ -205,13 +275,13 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                     }
                     onClose()
                 }
-                BigButton("Queue (${Queue.load(ctx).size})", Modifier.weight(1f)) {
+                BigButton("Queue (${Queue.load(ctx).size})", Modifier.weight(1f), height = 48) {
                     ctx.startActivity(Intent(ctx, MainActivity::class.java).putExtra("screen", "queue"))
                     onClose()
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BigButton("Save MP4", Modifier.weight(1f), enabled = busy == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BigButton("Save MP4", Modifier.weight(1f), enabled = busy == null, height = 48) {
                     busy = "Exporting MP4"
                     player.pause()
                     val out = File(ctx.cacheDir, "exp/trim_$ts.mp4")
@@ -220,7 +290,7 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                         else { busy = null; Toast.makeText(ctx, "Export failed: $err", Toast.LENGTH_LONG).show() }
                     }
                 }
-                BigButton("Save GIF", Modifier.weight(1f), enabled = busy == null) {
+                BigButton("Save GIF", Modifier.weight(1f), enabled = busy == null, height = 48) {
                     busy = "Making GIF"
                     player.pause()
                     val it = item()
@@ -232,8 +302,8 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                     }.start()
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BigButton("Audio M4A", Modifier.weight(1f), enabled = busy == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BigButton("Audio M4A", Modifier.weight(1f), enabled = busy == null, height = 48) {
                     busy = "Exporting audio"
                     player.pause()
                     val out = File(ctx.cacheDir, "exp/trim_$ts.m4a")
@@ -242,10 +312,11 @@ fun EditorScreen(path: String, onClose: () -> Unit) {
                         else { busy = null; Toast.makeText(ctx, "Export failed: $err", Toast.LENGTH_LONG).show() }
                     }
                 }
-                BigButton("Share last", Modifier.weight(1f), enabled = lastUri != null) {
+                BigButton("Share last", Modifier.weight(1f), enabled = lastUri != null, height = 48) {
                     lastUri?.let { shareUri(ctx, it, lastMime) }
                 }
             }
         }
     }
+  }
 }

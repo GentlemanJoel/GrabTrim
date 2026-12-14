@@ -11,7 +11,9 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
@@ -23,7 +25,6 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import kotlin.math.abs
 import kotlin.math.hypot
 
 const val C_PANEL = 0xFF3A434C.toInt()
@@ -32,6 +33,8 @@ const val C_TEXT = 0xFFE4EAF0.toInt()
 const val C_DARK = 0xFF1A1D20.toInt()
 const val C_MUTED = 0xFF8FA3B8.toInt()
 const val C_RED = 0xFFE5534B.toInt()
+const val C_RIM = 0xFFF2F6FA.toInt()
+const val C_RIM_DARK = 0xFF0D0F11.toInt()
 
 /**
  * Floating panel: [grip] [GRAB] [App] [dot] [X]. Shrinks to a draggable dot.
@@ -164,6 +167,26 @@ class OverlayController(
         setColor(color); cornerRadius = radius.toFloat()
     }
 
+    /**
+     * Panel background. With the border on, a light rim sits just inside a dark line,
+     * so one of the two always stands out against whatever is behind the overlay.
+     */
+    private fun panelBg(radius: Int): Drawable {
+        val b = Prefs.border(ctx)
+        if (b <= 0) return roundRect(C_PANEL, radius)
+        val w = if (b >= 2) dp(2) else dp(1)
+        val outer = GradientDrawable().apply {
+            setColor(C_RIM_DARK)
+            cornerRadius = (radius + w).toFloat()
+        }
+        val inner = GradientDrawable().apply {
+            setColor(C_PANEL)
+            cornerRadius = radius.toFloat()
+            setStroke(w, C_RIM)
+        }
+        return LayerDrawable(arrayOf(outer, inner)).apply { setLayerInset(1, w, w, w, w) }
+    }
+
     private fun haptic(strong: Boolean) {
         if (!Prefs.haptic(ctx)) return
         try {
@@ -197,8 +220,8 @@ class OverlayController(
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundRect(C_PANEL, dp(18))
-            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = panelBg(dp(18))
+            setPadding(dp(7), dp(7), dp(7), dp(7))
         }
         val grip = GripView(ctx, d)
         val grab = GrabButtonView(ctx, d).apply { sub = statusLabel; error = statusError }
@@ -249,27 +272,21 @@ class OverlayController(
             true
         }
 
-        // GRAB: press and slide to a time, or tap and then tap a time.
-        var gx = 0f; var gy = 0f; var dir = -1; var pressUs = 0L
+        // GRAB: press and slide up onto a time, or tap and then tap a time.
+        var dir = -1; var pressUs = 0L
         grab.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     pressUs = System.nanoTime() / 1000
                     handler.removeCallbacks(shrink)
                     dismissPicker()
-                    gx = e.rawX; gy = e.rawY; dir = -1
+                    dir = -1
                     grab.down = true; grab.invalidate()
                     showPicker(v, pressUs)
                     haptic(false)
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = e.rawX - gx
-                    val dy = e.rawY - gy
-                    val nd = when {
-                        hypot(dx, dy) < dp(30) -> -1
-                        abs(dx) > abs(dy) -> if (dx > 0) 1 else 3
-                        else -> if (dy > 0) 2 else 0
-                    }
+                    val nd = pickerHitRaw(e.rawX, e.rawY)
                     if (nd != dir) {
                         dir = nd
                         picker?.let { it.active = dir; it.invalidate() }
@@ -301,20 +318,36 @@ class OverlayController(
 
     // ---------- time picker ----------
 
+    /** Row of times, centred above GRAB. Drops below GRAB when there is no room above. */
     private fun showPicker(anchor: View, pressUs: Long) {
         pickerPressUs = pressUs
-        val pv = PickerView(ctx, Prefs.dirSeconds(ctx), d)
+        val pv = PickerView(ctx, Prefs.dirSeconds(ctx), d, Prefs.border(ctx))
         val w = dp(PickerView.W_DP)
         val h = dp(PickerView.H_DP)
+        val gap = dp(8)
         val loc = IntArray(2)
         anchor.getLocationOnScreen(loc)
         val lp = params(w, h, touchable = false)
         lp.x = loc[0] + anchor.width / 2 - w / 2
-        lp.y = loc[1] + anchor.height / 2 - h / 2
+        val above = loc[1] - gap - h
+        val a = area()
+        if (above >= a.top) {
+            lp.y = above
+        } else {
+            lp.y = loc[1] + anchor.height + gap
+            pv.below = true
+        }
         clampInto(lp, w, h)
         if (safeAdd(pv, lp)) {
             picker = pv; pickerLp = lp
         }
+    }
+
+    /** Which time the finger is over, from screen coordinates. */
+    private fun pickerHitRaw(rawX: Float, rawY: Float): Int {
+        val pv = picker ?: return -1
+        val lp = pickerLp ?: return -1
+        return pv.hitLoose(rawX - lp.x, rawY - lp.y)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -370,7 +403,7 @@ class OverlayController(
         removeView(dot)
         dot = null; dotLp = null
 
-        val size = dp(56)
+        val size = dp(62)
         val a = area()
         val lp = params(size, size)
         val pos = Prefs.getPos(ctx, posKey("dot"), a.right - size - dp(6), a.top + a.height() / 4)
@@ -425,7 +458,7 @@ class OverlayController(
         val v = dot
         val dlp = dotLp
         if (v != null && dlp != null) {
-            val size = dp(56)
+            val size = dp(62)
             val pos = Prefs.getPos(ctx, posKey("dot"), a.right - size - dp(6), a.top + a.height() / 4)
             dlp.x = pos[0]; dlp.y = pos[1]
             clampInto(dlp, size, size)
@@ -469,13 +502,18 @@ class GrabButtonView(ctx: Context, private val d: Float) : View(ctx) {
     }
 }
 
-/** Ring-in-a-ring push button. The outer ring fills as the buffer fills; badge shows held clips. */
+/**
+ * Ring-in-a-ring push button with a light outer rim. The buffer fills as a slim arc
+ * along that rim, so the dot keeps its size and shape as it fills.
+ */
 class DotView(ctx: Context, private val d: Float) : View(ctx) {
     var count = 0
     var down = false
     var mini = false
     var progress = 0f
     var error = false
+    private val arcW = Prefs.arcDp(ctx).coerceIn(1, 6) * d
+    private val border = Prefs.border(ctx)
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val arc = RectF()
 
@@ -488,32 +526,71 @@ class DotView(ctx: Context, private val d: Float) : View(ctx) {
         val pressed = down || isPressed
         val cx = width / 2f
         val cy = height / 2f
-        val r = minOf(cx, cy) - 2 * d
+        val edge = minOf(cx, cy)
+
+        if (mini) {
+            val r = edge - 2 * d
+            p.style = Paint.Style.FILL
+            p.color = C_DARK
+            c.drawCircle(cx, cy, r, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 3 * d
+            p.strokeCap = Paint.Cap.ROUND
+            p.color = C_ACCENT
+            c.drawCircle(cx, cy, r - 2 * d, p)
+            p.style = Paint.Style.FILL
+            p.color = C_TEXT
+            c.drawCircle(cx, cy, r * (if (pressed) 0.40f else 0.52f), p)
+            p.color = C_ACCENT
+            c.drawCircle(cx, cy, r * (if (pressed) 0.20f else 0.28f), p)
+            return
+        }
+
+        val bw = when {
+            border >= 2 -> 2 * d
+            border == 1 -> 1 * d
+            else -> 0f
+        }
+        val rRim = edge - bw - arcW / 2f - 1 * d
+
+        // Body.
         p.style = Paint.Style.FILL
         p.color = C_DARK
-        c.drawCircle(cx, cy, r, p)
-        val ringR = r - 2 * d
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 3 * d
-        p.strokeCap = Paint.Cap.ROUND
-        if (mini) {
-            p.color = C_ACCENT
-            c.drawCircle(cx, cy, ringR, p)
-        } else {
-            p.color = if (error) C_RED else C_PANEL
-            c.drawCircle(cx, cy, ringR, p)
-            if (!error && progress > 0f) {
-                p.color = C_ACCENT
-                arc.set(cx - ringR, cy - ringR, cx + ringR, cy + ringR)
-                c.drawArc(arc, -90f, 360f * progress.coerceIn(0f, 1f), false, p)
-            }
+        c.drawCircle(cx, cy, rRim + arcW / 2f, p)
+
+        // Dark line just outside the rim, so the rim shows on a light screen too.
+        if (bw > 0f) {
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = bw
+            p.color = C_RIM_DARK
+            c.drawCircle(cx, cy, rRim + arcW / 2f + bw / 2f, p)
         }
-        p.color = C_TEXT
-        c.drawCircle(cx, cy, r * (if (pressed) 0.40f else 0.52f), p)
+
+        // Light rim, with the buffer running along it.
+        p.style = Paint.Style.STROKE
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeWidth = 1.6f * d
+        p.color = if (error) C_RED else C_RIM
+        c.drawCircle(cx, cy, rRim, p)
+        if (!error && progress > 0f) {
+            p.strokeWidth = arcW
+            p.color = C_ACCENT
+            arc.set(cx - rRim, cy - rRim, cx + rRim, cy + rRim)
+            c.drawArc(arc, -90f, 360f * progress.coerceIn(0f, 1f), false, p)
+        }
+
+        // The original ring-in-a-ring face.
+        val rFace = rRim - arcW / 2f - 3 * d
+        p.strokeWidth = 3 * d
+        p.color = if (error) C_RED else C_ACCENT
+        c.drawCircle(cx, cy, rFace, p)
         p.style = Paint.Style.FILL
+        p.color = C_TEXT
+        c.drawCircle(cx, cy, rFace * (if (pressed) 0.52f else 0.66f), p)
         p.color = C_ACCENT
-        c.drawCircle(cx, cy, r * (if (pressed) 0.20f else 0.28f), p)
-        if (!mini && count > 0) {
+        c.drawCircle(cx, cy, rFace * (if (pressed) 0.26f else 0.36f), p)
+
+        if (count > 0) {
             p.color = C_RED
             c.drawCircle(width - 10 * d, 10 * d, 9 * d, p)
             p.color = Color.WHITE
@@ -564,36 +641,43 @@ class GripView(ctx: Context, private val d: Float) : View(ctx) {
     }
 }
 
-/** Time picker shown around GRAB: up, right, down, left. */
-class PickerView(ctx: Context, private val secs: IntArray, private val d: Float) : View(ctx) {
+/** Row of grab times above GRAB. Slide up onto one, or tap it. */
+class PickerView(
+    ctx: Context,
+    private val secs: IntArray,
+    private val d: Float,
+    private val border: Int
+) : View(ctx) {
     companion object {
-        const val W_DP = 296
-        const val H_DP = 224
+        const val W_DP = 272
+        const val H_DP = 60
+        const val PAD_DP = 8
+        const val GAP_DP = 6
     }
 
     var active = -1
     var tapMode = false
+    var below = false
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rects = Array(4) { RectF() }
     private val bg = RectF()
-    private val arrows = arrayOf("↑", "→", "↓", "←")
+    private val outer = RectF()
 
     private fun layoutRects() {
-        val cx = width / 2f
-        val cy = height / 2f
-        val hw = 36 * d
-        val hh = 24 * d
-        val ox = 104 * d
-        val oy = 76 * d
-        rects[0].set(cx - hw, cy - oy - hh, cx + hw, cy - oy + hh)
-        rects[1].set(cx + ox - hw, cy - hh, cx + ox + hw, cy + hh)
-        rects[2].set(cx - hw, cy + oy - hh, cx + hw, cy + oy + hh)
-        rects[3].set(cx - ox - hw, cy - hh, cx - ox + hw, cy + hh)
+        val pad = PAD_DP * d
+        val gap = GAP_DP * d
+        val cw = (width - pad * 2 - gap * 3) / 4f
+        for (i in 0..3) {
+            val l = pad + i * (cw + gap)
+            rects[i].set(l, pad, l + cw, height - pad)
+        }
     }
 
+    /** Strict hit, for tapping. */
     fun hit(x: Float, y: Float): Int {
+        if (width <= 0) return -1
         layoutRects()
-        val pad = 10 * d
+        val pad = 6 * d
         for (i in 0..3) {
             val r = rects[i]
             if (x >= r.left - pad && x <= r.right + pad && y >= r.top - pad && y <= r.bottom + pad) return i
@@ -601,33 +685,57 @@ class PickerView(ctx: Context, private val secs: IntArray, private val d: Float)
         return -1
     }
 
+    /** Forgiving hit, for sliding up off GRAB: the finger only has to reach the row. */
+    fun hitLoose(x: Float, y: Float): Int {
+        if (width <= 0) return -1
+        val near = 10 * d
+        val far = 40 * d
+        if (below) {
+            if (y < -near || y > height + far) return -1
+        } else {
+            if (y < -far || y > height + near) return -1
+        }
+        if (x < -near || x > width + near) return -1
+        layoutRects()
+        val cx = x.coerceIn(0f, width - 1f)
+        val half = GAP_DP * d / 2f
+        for (i in 0..2) if (cx <= rects[i].right + half) return i
+        return 3
+    }
+
     override fun onDraw(c: Canvas) {
         layoutRects()
-        val cx = width / 2f
-        val cy = height / 2f
-        bg.set(0f, 0f, width.toFloat(), height.toFloat())
+        val bw = when {
+            border >= 2 -> 2 * d
+            border == 1 -> 1 * d
+            else -> 0f
+        }
+        if (bw > 0f) {
+            outer.set(0f, 0f, width.toFloat(), height.toFloat())
+            p.style = Paint.Style.FILL
+            p.color = C_RIM_DARK
+            c.drawRoundRect(outer, 20 * d, 20 * d, p)
+        }
+        bg.set(bw, bw, width - bw, height - bw)
         p.style = Paint.Style.FILL
-        p.color = 0xEB1A1D20.toInt()
-        c.drawRoundRect(bg, 28 * d, 28 * d, p)
-        p.color = C_ACCENT
-        c.drawCircle(cx, cy, 28 * d, p)
-        p.color = Color.WHITE
+        p.color = 0xF21A1D20.toInt()
+        c.drawRoundRect(bg, 18 * d, 18 * d, p)
+        if (bw > 0f) {
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = bw
+            p.color = C_RIM
+            c.drawRoundRect(bg, 18 * d, 18 * d, p)
+        }
         p.textAlign = Paint.Align.CENTER
         p.typeface = Typeface.DEFAULT_BOLD
-        p.textSize = 13 * d
-        c.drawText("GRAB", cx, cy + 5 * d, p)
         for (i in 0..3) {
             val r = rects[i]
+            p.style = Paint.Style.FILL
             p.color = if (i == active) C_ACCENT else C_PANEL
-            c.drawRoundRect(r, 16 * d, 16 * d, p)
-            p.color = Color.WHITE
-            p.textSize = 17 * d
-            c.drawText("${arrows[i]} ${secs[i]}s", r.centerX(), r.centerY() + 6 * d, p)
+            c.drawRoundRect(r, 12 * d, 12 * d, p)
+            p.color = if (i == active) Color.WHITE else C_TEXT
+            p.textSize = 16 * d
+            c.drawText("${secs[i]}s", r.centerX(), r.centerY() + 6 * d, p)
         }
-        p.color = C_MUTED
-        p.typeface = Typeface.DEFAULT
-        p.textSize = 11 * d
-        p.textAlign = Paint.Align.LEFT
-        c.drawText(if (tapMode) "tap a time" else "slide or tap", 14 * d, 22 * d, p)
     }
 }
